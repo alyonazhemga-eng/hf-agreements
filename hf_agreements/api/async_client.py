@@ -9,13 +9,14 @@
   - count в search_by_cursor ≤ 50;
   - 429 на POST /agreement_manual НЕ ретраим — rate limit 1 час на кандидата,
     фиксируем как rate_limited и продолжаем;
-  - при падении отдельного кандидата не роняем весь батч.
+  - при падении отдельного кандидата не роняем весь батч;
+  - в POST уходит INTEGER agreement_source_id (поле id из справочника),
+    НЕ foreign (UUID) — проверено curl'ом: UUID API отвергает с 400.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Iterable
 
 import httpx
 from rich.console import Console
@@ -47,7 +48,7 @@ async def _get_with_retry(
     url: str,
     params: dict | None = None,
 ) -> httpx.Response:
-    """GET с ретраями. 429 — экспоненциальная пауза. 4xx (кроме 429) — сразу raise."""
+    """GET с ретраями. 429 — пауза с бэкоффом. 4xx (кроме 429) — сразу raise."""
     last_exc: Exception | None = None
     for attempt in range(RETRIES):
         try:
@@ -79,15 +80,16 @@ async def _get_with_retry(
 async def _post_agreement_once(
     client: httpx.AsyncClient,
     url: str,
-    source_id: str,
+    source_id: int,
 ) -> tuple[bool, str | None]:
     """
-    Один POST /agreement_manual, БЕЗ ретраев.
-    429 — это rate limit 1 час, ретраить бессмысленно → в rate_limited.
-    Возвращает (ok, err_text). При 429 err_text начинается с 'RATE_LIMIT:'.
+    Один POST без ретраев.
+
+    Huntflow ждёт agreement_source_id: INTEGER (поле id из справочника).
+    Если передать UUID (поле foreign) — вернёт 400 type_error.integer.
     """
     body = {
-        "agreement_source_id": source_id,   # UUID-строка; API валидирует сам
+        "agreement_source_id": int(source_id),
         "files": [],
         "meta": {},
     }
@@ -96,8 +98,8 @@ async def _post_agreement_once(
         r.raise_for_status()
         return True, None
     except httpx.HTTPStatusError as e:
-        code = e.response.status_code if e.response is not None else 0
-        text = (e.response.text or "")[:200] if e.response is not None else ""
+        code = e.response.status_code
+        text = (e.response.text or "")[:200]
         if code == 429:
             return False, f"RATE_LIMIT: {text}"
         return False, f"{code}: {text}"
@@ -147,15 +149,12 @@ async def fetch_applicant_ids_for_vacancy(
 async def set_agreements_batch(
     token: str,
     account_id: int,
-    applicant_ids: Iterable[int],
-    source_id: str,
+    applicant_ids: list[int],
+    source_id: int,
 ) -> dict[int, tuple[bool, str | None]]:
     """
-    POST /agreement_manual по каждому кандидату с семафором.
-    Возвращает {applicant_id: (ok, err_text)}.
-
-    Идемпотентность: API перезаписывает решение, но 1 раз в час.
-    Повторный запуск раньше часа → 429 → err_text начинается с 'RATE_LIMIT:'.
+    Параллельно ставит согласие каждому кандидату.
+    Возвращает {applicant_id: (ok, error_text)}.
     """
     headers = {"Authorization": f"Bearer {token}"}
     results: dict[int, tuple[bool, str | None]] = {}
@@ -171,11 +170,9 @@ async def set_agreements_batch(
                 ok, err = await _post_agreement_once(client, url, source_id)
                 return aid, ok, err
 
-        tasks = [_one(aid) for aid in applicant_ids]
-        for coro in asyncio.as_completed(tasks):
+        for coro in asyncio.as_completed([_one(a) for a in applicant_ids]):
             aid, ok, err = await coro
             results[aid] = (ok, err)
-
     return results
 
 
@@ -183,7 +180,7 @@ async def run_pipeline(
     token: str,
     account_id: int,
     vacancy_id: int,
-    source_id: str,
+    source_id: int,
     dry_run: bool,
     console: Console,
 ) -> tuple[list[dict], BatchResult]:
@@ -192,6 +189,7 @@ async def run_pipeline(
     Возвращает (applicants_raw, BatchResult).
     При dry_run = True — POST не выполняется, BatchResult пустой.
     """
+    # ── Фаза 1: собрать кандидатов вакансии ───────────────────────────────────
     with Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
@@ -218,6 +216,7 @@ async def run_pipeline(
     if dry_run or not applicants:
         return applicants, result
 
+    # ── Фаза 2: POST по каждому кандидату ─────────────────────────────────────
     ids = [int(a["id"]) for a in applicants if a.get("id") is not None]
 
     with Progress(
@@ -233,6 +232,7 @@ async def run_pipeline(
         )
         progress.update(task, completed=len(ids))
 
+    # ── Фаза 3: разложить по корзинам ─────────────────────────────────────────
     for aid, (ok, err) in raw_results.items():
         if ok:
             result.ok.append(aid)

@@ -42,13 +42,17 @@ def list_agreements() -> None:
     """📚 Показать известные источники согласия (константы в constants.py)."""
     t = Table(title="Источники согласия")
     t.add_column("Slug", style="cyan", no_wrap=True)
-    t.add_column("ID", justify="right")
-    t.add_column("Foreign (уходит в POST)", overflow="fold")
+    t.add_column("ID (уходит в POST)", justify="right")
+    t.add_column("Foreign (справочно)", overflow="fold")
     t.add_column("Название")
     for slug, s in AGREEMENT_SOURCES.items():
         marker = " [dim]← дефолт[/dim]" if slug == DEFAULT_SOURCE_SLUG else ""
-        t.add_row(slug, str(s.id), s.foreign, s.name + marker)
+        t.add_row(slug, str(s.id), s.foreign or "—", s.name + marker)
     console.print(t)
+    console.print(
+        "[dim]В POST уходит поле id (integer). Foreign — только для сверки "
+        "с веб-интерфейсом Huntflow.[/dim]"
+    )
     console.print(
         "[dim]Обновлять вручную в hf_agreements/constants.py при добавлении "
         "новой записи в Huntflow.[/dim]"
@@ -68,7 +72,7 @@ def list_agreements() -> None:
 @click.option(
     "-s", "--source", "source_value",
     type=str, default=None,
-    help=f"Источник согласия: slug, id или UUID. "
+    help=f"Источник согласия: slug, id или foreign. "
          f"По умолчанию — '{DEFAULT_SOURCE_SLUG}'.",
 )
 @click.option(
@@ -116,7 +120,7 @@ def set_agreement(
         f"[bold]account_id:[/bold]    {acc}\n"
         f"[bold]vacancy_id:[/bold]    {vacancy_id}\n"
         f"[bold]source:[/bold]        {source.name}\n"
-        f"[bold]source.foreign:[/bold] [dim]{source.foreign}[/dim]\n"
+        f"[bold]source.id:[/bold]     {source.id}\n"
         f"[bold]dry_run:[/bold]       {'да' if dry_run else 'нет'}",
         title="Параметры запуска",
         border_style="blue",
@@ -128,7 +132,7 @@ def set_agreement(
             token=token,
             account_id=acc,
             vacancy_id=vacancy_id,
-            source_id=source.foreign,
+            source_id=source.id,
             dry_run=dry_run,
             console=console,
         ))
