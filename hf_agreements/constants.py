@@ -13,11 +13,12 @@ from .models import AgreementSource
 
 # ── Известные источники согласия ─────────────────────────────────────────────
 #
-# Поля:
-#   id      — integer из Huntflow (используется в UI и в справочнике)
-#   foreign — UUID-строка; именно её ждёт POST /agreement_manual
-#             (в схеме Huntflow написано integer, на деле — строка)
-#   name    — человекочитаемое название
+# id      — integer. Именно это значение уходит в POST /agreement_manual
+#           как agreement_source_id. API принимает ТОЛЬКО integer
+#           (в схеме Swagger это уже было написано, но в вебе в колонке
+#           "Foreign" лежит UUID — не путать!).
+# foreign — справочное поле (UUID-строка или slug). В POST НЕ уходит.
+# name    — человекочитаемое название.
 #
 AGREEMENT_SOURCES: dict[str, AgreementSource] = {
     "career_site": AgreementSource(
@@ -37,16 +38,15 @@ AGREEMENT_SOURCES: dict[str, AgreementSource] = {
     ),
 }
 
-# Дефолтный источник для set-agreement, если не передан --source
 DEFAULT_SOURCE_SLUG = "hands_off"
 
 
 def resolve_source(value: str) -> AgreementSource:
     """
     Принимает:
-      - slug  ("hands_off")
-      - id    ("1754799")
-      - uuid  ("8c59a22a-ecaf-44ed-8ca6-34d05a18b940")
+      - slug    ("hands_off")
+      - id      ("1754799")
+      - foreign ("8c59a22a-ecaf-44ed-8ca6-34d05a18b940")
     Возвращает AgreementSource или кидает ValueError.
     """
     v = value.strip()

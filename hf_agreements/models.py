@@ -4,8 +4,16 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class AgreementSource:
+    """
+    Источник согласия.
+
+    id      — integer из Huntflow. Уходит в POST /agreement_manual
+              как agreement_source_id (API принимает ТОЛЬКО integer).
+    foreign — справочное поле из веба (UUID-строка или slug).
+              В POST НЕ уходит, нужно только для сверки с UI.
+    """
     id: int
-    foreign: str          # UUID-строка или slug — то, что уходит в POST
+    foreign: str = ""
     name: str = ""
 
 
